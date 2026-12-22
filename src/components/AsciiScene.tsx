@@ -3,25 +3,89 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import HandTracker from "./HandTracker";
+import SettingsPanel, { VisualSettings } from "./SettingsPanel";
 
 type Shape = "SPHERE" | "TORUS" | "CUBE" | "TEXT";
 type Mode = "ASCII" | "PARTICLES";
+
+const defaultSettings: VisualSettings = {
+  particleSize: 1,
+  brightness: 1,
+  opacity: 1,
+  particleDensity: 100,
+  characterSet: "ASCII",
+  particleColor: "#ffffff",
+  backgroundColor: "#000000",
+  theme: "MONOCHROME",
+  gravityStrength: 1,
+  captureSpeed: 2.5,
+  explosionRadius: 1,
+  waveFrequency: 1,
+  waveStrength: 0.7,
+  repulsionStrength: 1,
+  gestureSensitivity: 1,
+  rotationSpeed: 1,
+  rotationDirection: "RIGHT",
+  movementSmoothness: 4,
+  waveSpeed: 2.8,
+  explosionDecay: 2.8,
+  idleAnimation: true,
+};
+
+function isLightBackground(hex: string) {
+  const color = new THREE.Color(hex);
+  const luminance = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+
+  return luminance > 0.45;
+}
 
 export default function AsciiScene() {
   const [mode, setMode] = useState<Mode>("ASCII");
   const [shape, setShape] = useState<Shape>("SPHERE");
   const [customText, setCustomText] = useState("TACTILE");
 
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+
+  const [settings, setSettings] = useState<VisualSettings>({
+    ...defaultSettings,
+  });
+
   const modeRef = useRef(mode);
   const shapeRef = useRef(shape);
   const textRef = useRef(customText);
+  const settingsRef = useRef(settings);
+
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const lightBackground = isLightBackground(settings.backgroundColor);
+
+  const uiText = lightBackground ? "text-black" : "text-white";
+  const uiMuted = lightBackground ? "text-black/45" : "text-white/45";
+  const uiBorder = lightBackground ? "border-black/20" : "border-white/20";
 
   useEffect(() => {
     modeRef.current = mode;
     shapeRef.current = shape;
     textRef.current = customText;
-  }, [mode, shape, customText]);
+    settingsRef.current = settings;
+    pausedRef.current = paused;
+  }, [mode, shape, customText, settings, paused]);
+
+  const updateSetting = (
+    key: keyof VisualSettings,
+    value: number | string | boolean,
+  ) => {
+    setSettings((previous) => ({
+      ...previous,
+      [key]: value,
+    }));
+  };
+
+  const resetSettings = () => {
+    setSettings({ ...defaultSettings });
+  };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -38,17 +102,18 @@ export default function AsciiScene() {
 
     camera.position.z = 8;
 
-    // ORIGINAL CAMERA POSITION
-
     const cameraHome = new THREE.Vector2(camera.position.x, camera.position.y);
 
     let returningCamera = false;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setClearColor(0x000000);
+    renderer.setClearColor(defaultSettings.backgroundColor);
 
     renderer.domElement.style.touchAction = "none";
     renderer.domElement.style.cursor = "grab";
@@ -74,31 +139,43 @@ export default function AsciiScene() {
     let waveStartTime = 0;
     let elapsedTime = 0;
 
-    // SCATTER CONTROL
-
     let scatterAmount = 0;
 
     // ASCII ATLAS
 
-    const characters = " .:-=+*#%@";
-    const canvas = document.createElement("canvas");
+    const characterSets = {
+      ASCII: " .:-=+*#%@",
+      BINARY: " 01",
+      SYMBOLS: " .·:+×*#%@",
+    } as const;
 
+    let characters: string = characterSets.ASCII;
+
+    const canvas = document.createElement("canvas");
     canvas.width = characters.length * 64;
     canvas.height = 64;
 
     const ctx = canvas.getContext("2d")!;
 
-    ctx.fillStyle = "black";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const drawCharacterAtlas = (set: string) => {
+      characters = set;
+      canvas.width = characters.length * 64;
+      canvas.height = 64;
 
-    ctx.fillStyle = "white";
-    ctx.font = "bold 52px monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
+      ctx.fillStyle = "black";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    characters.split("").forEach((char, i) => {
-      ctx.fillText(char, i * 64 + 32, 32);
-    });
+      ctx.fillStyle = "white";
+      ctx.font = "bold 52px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      characters.split("").forEach((char, i) => {
+        ctx.fillText(char, i * 64 + 32, 32);
+      });
+    };
+
+    drawCharacterAtlas(characters);
 
     const atlas = new THREE.CanvasTexture(canvas);
 
@@ -109,7 +186,10 @@ export default function AsciiScene() {
 
     const count = 9000;
 
+    let activeCharacterSet = "ASCII";
+
     const positions = new Float32Array(count * 3);
+
     const glyphs = new Float32Array(count);
     const nextGlyphs = new Float32Array(count);
     const glyphMix = new Float32Array(count);
@@ -152,6 +232,7 @@ export default function AsciiScene() {
       // CUBE
 
       const face = Math.floor(Math.random() * 6);
+
       const a = (Math.random() - 0.5) * 4;
       const b = (Math.random() - 0.5) * 4;
 
@@ -242,7 +323,9 @@ export default function AsciiScene() {
         ];
 
         result[i * 3] = (point[0] / 1024 - 0.5) * 6;
+
         result[i * 3 + 1] = (0.5 - point[1] / 256) * 1.5;
+
         result[i * 3 + 2] = (Math.random() - 0.5) * 0.18;
       }
 
@@ -257,21 +340,25 @@ export default function AsciiScene() {
     const geometry = new THREE.BufferGeometry();
 
     const positionAttribute = new THREE.BufferAttribute(positions, 3);
+
     positionAttribute.setUsage(THREE.DynamicDrawUsage);
 
     const glyphAttribute = new THREE.BufferAttribute(glyphs, 1);
     glyphAttribute.setUsage(THREE.DynamicDrawUsage);
 
     const nextGlyphAttribute = new THREE.BufferAttribute(nextGlyphs, 1);
+
     nextGlyphAttribute.setUsage(THREE.DynamicDrawUsage);
 
     const glyphMixAttribute = new THREE.BufferAttribute(glyphMix, 1);
+
     glyphMixAttribute.setUsage(THREE.DynamicDrawUsage);
 
     geometry.setAttribute("position", positionAttribute);
     geometry.setAttribute("glyph", glyphAttribute);
     geometry.setAttribute("nextGlyph", nextGlyphAttribute);
     geometry.setAttribute("glyphMix", glyphMixAttribute);
+    geometry.setDrawRange(0, count);
 
     // ASCII SHADER
 
@@ -279,12 +366,18 @@ export default function AsciiScene() {
       uniforms: {
         uAtlas: { value: atlas },
         uCount: { value: characters.length },
+        uBrightness: { value: 1 },
+        uOpacity: { value: 1 },
+        uColor: { value: new THREE.Color("#ffffff") },
+        uPointSize: { value: 22 },
       },
 
       vertexShader: `
         attribute float glyph;
         attribute float nextGlyph;
         attribute float glyphMix;
+
+        uniform float uPointSize;
 
         varying float vGlyph;
         varying float vNextGlyph;
@@ -302,13 +395,16 @@ export default function AsciiScene() {
 
           gl_Position = projectionMatrix * mvPosition;
 
-          gl_PointSize = 22.0 * (8.0 / vDepth);
+          gl_PointSize = uPointSize * (8.0 / vDepth);
         }
       `,
 
       fragmentShader: `
         uniform sampler2D uAtlas;
         uniform float uCount;
+        uniform float uBrightness;
+        uniform float uOpacity;
+        uniform vec3 uColor;
 
         varying float vGlyph;
         varying float vNextGlyph;
@@ -348,11 +444,12 @@ export default function AsciiScene() {
 
           depthFade = mix(0.22, 1.0, depthFade);
 
-          float finalAlpha = characterAlpha * depthFade;
+          float finalAlpha =
+            characterAlpha * depthFade * uOpacity;
 
           if (finalAlpha < 0.025) discard;
 
-          gl_FragColor = vec4(vec3(1.0), finalAlpha);
+          gl_FragColor = vec4(uColor * uBrightness, finalAlpha);
         }
       `,
 
@@ -360,13 +457,17 @@ export default function AsciiScene() {
       depthWrite: false,
     });
 
+    // PARTICLE MATERIAL
+
     const particleMaterial = new THREE.PointsMaterial({
       color: 0xffffff,
       size: 0.035,
       transparent: true,
+      opacity: 1,
     });
 
     const asciiPoints = new THREE.Points(geometry, asciiMaterial);
+
     const particlePoints = new THREE.Points(geometry, particleMaterial);
 
     asciiPoints.scale.set(1.2, 1.2, 1.2);
@@ -380,6 +481,7 @@ export default function AsciiScene() {
 
     const pointerCore = new THREE.Mesh(
       new THREE.SphereGeometry(0.065, 32, 32),
+
       new THREE.MeshBasicMaterial({
         color: 0x050505,
         depthTest: false,
@@ -446,7 +548,8 @@ export default function AsciiScene() {
 
         direction.normalize();
 
-        const force = 9 + Math.random() * 9;
+        const force =
+          (9 + Math.random() * 9) * settingsRef.current.explosionRadius;
 
         explosionVelocity[i * 3] = direction.x * force;
         explosionVelocity[i * 3 + 1] = direction.y * force;
@@ -458,6 +561,10 @@ export default function AsciiScene() {
 
     const handlePointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
+
+      const target = event.target as HTMLElement;
+
+      if (target.closest("button, input")) return;
 
       dragging = true;
 
@@ -510,32 +617,22 @@ export default function AsciiScene() {
 
       const previousGesture = handState.gesture;
 
-      // RESTORE CAMERA AFTER TWO-FINGER RELEASE
-
       if (previousGesture === "TWO FINGERS" && gesture !== "TWO FINGERS") {
         returningCamera = true;
       }
 
-      // CANCEL CAMERA RETURN IF TWO FINGERS START AGAIN
-
       if (gesture === "TWO FINGERS") {
         returningCamera = false;
       }
-
-      // FIST RELEASE = ORIGINAL EXPLOSION
 
       if (previousGesture === "FIST" && gesture !== "FIST") {
         triggerExplosion();
         gravityVelocity.fill(0);
       }
 
-      // RESET GRAVITY WHEN FIST STARTS
-
       if (gesture === "FIST" && previousGesture !== "FIST") {
         gravityVelocity.fill(0);
       }
-
-      // START WAVE SEQUENCE
 
       if (gesture === "OPEN PALM" && previousGesture !== "OPEN PALM") {
         waveStartTime = elapsedTime;
@@ -551,9 +648,13 @@ export default function AsciiScene() {
         return;
       }
 
-      handState.smoothX += (x - handState.smoothX) * 0.35;
+      const sensitivity = settingsRef.current.gestureSensitivity;
 
-      handState.smoothY += (y - handState.smoothY) * 0.35;
+      const trackingEase = THREE.MathUtils.clamp(0.35 * sensitivity, 0.05, 1);
+
+      handState.smoothX += (x - handState.smoothX) * trackingEase;
+
+      handState.smoothY += (y - handState.smoothY) * trackingEase;
 
       const worldHeight =
         2 *
@@ -564,9 +665,7 @@ export default function AsciiScene() {
 
       pointerTarget.set(
         camera.position.x + (handState.smoothX - 0.5) * worldWidth,
-
         camera.position.y + (0.5 - handState.smoothY) * worldHeight,
-
         0,
       );
 
@@ -579,6 +678,7 @@ export default function AsciiScene() {
           handState.initialized = true;
         } else {
           const dx = handState.smoothX - handState.previousX;
+
           const dy = handState.smoothY - handState.previousY;
 
           asciiPoints.rotation.y += dx * 7;
@@ -591,7 +691,7 @@ export default function AsciiScene() {
         }
       }
 
-      // TWO FINGERS: MOVE THROUGH THE PARTICLES
+      // TWO FINGERS
       else if (gesture === "TWO FINGERS") {
         if (!handState.initialized || previousGesture !== gesture) {
           handState.previousX = handState.smoothX;
@@ -599,6 +699,7 @@ export default function AsciiScene() {
           handState.initialized = true;
         } else {
           const dx = handState.smoothX - handState.previousX;
+
           const dy = handState.smoothY - handState.previousY;
 
           camera.position.x -= dx * 12;
@@ -614,6 +715,15 @@ export default function AsciiScene() {
 
     window.addEventListener("tactile-hand", handleHand);
 
+    const handleCameraReset = () => {
+      camera.position.set(0, 0, 8);
+      asciiPoints.rotation.set(0, 0, 0);
+      particlePoints.rotation.set(0, 0, 0);
+      returningCamera = false;
+    };
+
+    window.addEventListener("tactile-reset-camera", handleCameraReset);
+
     // ANIMATION
 
     const clock = new THREE.Clock();
@@ -623,10 +733,66 @@ export default function AsciiScene() {
     const animate = () => {
       animationId = requestAnimationFrame(animate);
 
+      if (pausedRef.current) {
+        renderer.render(scene, camera);
+        return;
+      }
+
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
 
       elapsedTime = elapsed;
+
+      // LIVE VISUAL SETTINGS
+
+      const visual = settingsRef.current;
+
+      const visibleCount = Math.round(
+        count * THREE.MathUtils.clamp(visual.particleDensity / 100, 0.05, 1),
+      );
+
+      geometry.setDrawRange(0, visibleCount);
+
+      if (visual.characterSet !== activeCharacterSet) {
+        const nextSet =
+          characterSets[visual.characterSet as keyof typeof characterSets] ??
+          characterSets.ASCII;
+
+        activeCharacterSet = visual.characterSet;
+
+        drawCharacterAtlas(nextSet);
+
+        atlas.needsUpdate = true;
+
+        asciiMaterial.uniforms.uCount.value = characters.length;
+
+        for (let i = 0; i < count; i++) {
+          glyphs[i] = Math.floor(Math.random() * characters.length);
+
+          nextGlyphs[i] = Math.floor(Math.random() * characters.length);
+
+          glyphMix[i] = 0;
+          glyphDelay[i] = Math.random() * 80;
+        }
+
+        glyphAttribute.needsUpdate = true;
+        nextGlyphAttribute.needsUpdate = true;
+        glyphMixAttribute.needsUpdate = true;
+      }
+
+      particleMaterial.size = 0.035 * visual.particleSize;
+      particleMaterial.opacity = visual.opacity;
+      particleMaterial.color.set(visual.particleColor);
+
+      asciiMaterial.uniforms.uBrightness.value = visual.brightness;
+
+      asciiMaterial.uniforms.uOpacity.value = visual.opacity;
+
+      asciiMaterial.uniforms.uColor.value.set(visual.particleColor);
+
+      asciiMaterial.uniforms.uPointSize.value = 22 * visual.particleSize;
+
+      renderer.setClearColor(visual.backgroundColor);
 
       // CAMERA RETURN
 
@@ -687,7 +853,7 @@ export default function AsciiScene() {
       const isScatter = gesture === "TWO FINGERS";
       const isPoint = gesture === "POINT";
 
-      // SMOOTH SCATTER TRANSITION
+      // SCATTER TRANSITION
 
       scatterAmount = THREE.MathUtils.damp(
         scatterAmount,
@@ -696,18 +862,19 @@ export default function AsciiScene() {
         delta,
       );
 
-      const morphEase = 1 - Math.exp(-4 * delta);
+      const morphEase = 1 - Math.exp(-visual.movementSmoothness * delta);
 
-      // REPEATING WAVE TIMING
+      // WAVE TIMING
 
-      const waveInterval = 1.4;
+      const waveInterval = 1.4 / Math.max(0.1, visual.waveFrequency);
+
       const waveDuration = waveElapsedDuration(
         elapsed,
         waveStartTime,
         waveInterval,
       );
 
-      // UPDATE HAND POSITION IN LOCAL PARTICLE SPACE
+      // HAND POSITION
 
       if (handState.visible) {
         const worldHeight =
@@ -719,9 +886,7 @@ export default function AsciiScene() {
 
         pointerTarget.set(
           camera.position.x + (handState.smoothX - 0.5) * worldWidth,
-
           camera.position.y + (0.5 - handState.smoothY) * worldHeight,
-
           0,
         );
 
@@ -749,7 +914,7 @@ export default function AsciiScene() {
 
         explosionVelocity[index + 2] -= effectOffset[index + 2] * 12 * delta;
 
-        const damping = Math.exp(-2.8 * delta);
+        const damping = Math.exp(-visual.explosionDecay * delta);
 
         explosionVelocity[index] *= damping;
         explosionVelocity[index + 1] *= damping;
@@ -765,10 +930,13 @@ export default function AsciiScene() {
 
         if (isFist) {
           const dx = pointerLocalTarget.x - positions[index];
+
           const dy = pointerLocalTarget.y - positions[index + 1];
+
           const dz = pointerLocalTarget.z - positions[index + 2];
 
           const distanceSq = dx * dx + dy * dy + dz * dz;
+
           const distance = Math.sqrt(distanceSq);
 
           const safeDistance = Math.max(distance, 0.001);
@@ -777,10 +945,13 @@ export default function AsciiScene() {
           const ny = dy / safeDistance;
           const nz = dz / safeDistance;
 
-          const gravity = Math.min(38, 7 + 10 / (distance + 0.18));
+          const gravity =
+            Math.min(38, 7 + 10 / (distance + 0.18)) * visual.gravityStrength;
 
           gravityVelocity[index] += nx * gravity * delta;
+
           gravityVelocity[index + 1] += ny * gravity * delta;
+
           gravityVelocity[index + 2] += nz * gravity * delta;
 
           const orbitStrength = 4.2 * Math.exp(-distance * 0.35);
@@ -806,6 +977,7 @@ export default function AsciiScene() {
             gravityVelocity[index + 2] ** 2;
 
           const maxSpeed = 11;
+
           if (speedSq > maxSpeed * maxSpeed) {
             const scale = maxSpeed / Math.sqrt(speedSq);
 
@@ -815,11 +987,13 @@ export default function AsciiScene() {
           }
 
           positions[index] += gravityVelocity[index] * delta;
+
           positions[index + 1] += gravityVelocity[index + 1] * delta;
+
           positions[index + 2] += gravityVelocity[index + 2] * delta;
 
           if (distance < 0.12) {
-            const capture = 1 - Math.exp(-2.5 * delta);
+            const capture = 1 - Math.exp(-visual.captureSpeed * delta);
 
             positions[index] += dx * capture;
             positions[index + 1] += dy * capture;
@@ -839,14 +1013,14 @@ export default function AsciiScene() {
         let desiredY = ty;
         let desiredZ = tz;
 
-        // OPEN PALM: REPEATING OUTWARD WAVES
+        // OPEN PALM: REPEATING WAVES
 
         if (isWave) {
           const wavePhase = waveDuration;
 
           const distance = Math.sqrt(tx * tx + ty * ty + tz * tz);
 
-          const waveSpeed = 2.8;
+          const waveSpeed = visual.waveSpeed;
           const waveFront = wavePhase * waveSpeed;
           const waveWidth = 0.24;
 
@@ -854,7 +1028,7 @@ export default function AsciiScene() {
 
           const wave =
             Math.exp(-(difference * difference) / (waveWidth * waveWidth)) *
-            0.7;
+            visual.waveStrength;
 
           const length = Math.max(distance, 0.001);
 
@@ -863,7 +1037,7 @@ export default function AsciiScene() {
           desiredZ += (tz / length) * wave;
         }
 
-        // TWO FINGERS: LARGER PARTICLE EXPANSION
+        // TWO FINGERS: SCATTER
 
         if (scatterAmount > 0.001) {
           const scatterStrength = 5.5 * scatterAmount;
@@ -884,12 +1058,12 @@ export default function AsciiScene() {
 
           const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
-          const radius = 2.8;
+          const radius = 2.8 * visual.repulsionStrength;
 
           if (distance < radius) {
             const influence = Math.pow(1 - distance / radius, 2);
 
-            const force = influence * 2.8;
+            const force = influence * 2.8 * visual.repulsionStrength;
 
             const safeDistance = Math.max(distance, 0.001);
 
@@ -933,6 +1107,7 @@ export default function AsciiScene() {
         }
 
         glyphMix[i] += delta * 2.5;
+
         glyphsChanged = true;
 
         if (glyphMix[i] >= 1) {
@@ -958,8 +1133,15 @@ export default function AsciiScene() {
 
       // AUTOMATIC ROTATION
 
-      if (!dragging && handState.gesture !== "PINCH") {
-        asciiPoints.rotation.y += 0.0015;
+      if (visual.idleAnimation && !dragging && handState.gesture !== "PINCH") {
+        const direction =
+          visual.rotationDirection === "LEFT"
+            ? -1
+            : visual.rotationDirection === "RIGHT"
+              ? 1
+              : 0;
+
+        asciiPoints.rotation.y += 0.0015 * visual.rotationSpeed * direction;
       }
 
       particlePoints.rotation.copy(asciiPoints.rotation);
@@ -999,10 +1181,14 @@ export default function AsciiScene() {
       renderer.domElement.removeEventListener("pointerdown", handlePointerDown);
 
       window.removeEventListener("pointermove", handlePointerMove);
+
       window.removeEventListener("pointerup", handlePointerUp);
+
       window.removeEventListener("pointercancel", handlePointerUp);
 
       window.removeEventListener("tactile-hand", handleHand);
+
+      window.removeEventListener("tactile-reset-camera", handleCameraReset);
 
       geometry.dispose();
       asciiMaterial.dispose();
@@ -1023,55 +1209,234 @@ export default function AsciiScene() {
     };
   }, []);
 
+  const toggleFullscreen = async () => {
+    const element = containerRef.current;
+    if (!element) return;
+
+    if (!document.fullscreenElement) {
+      await element.requestFullscreen?.();
+    } else {
+      await document.exitFullscreen?.();
+    }
+  };
+
+  const takeScreenshot = () => {
+    const canvas = containerRef.current?.querySelector("canvas");
+
+    if (!canvas) return;
+
+    const link = document.createElement("a");
+
+    link.download = "tactile-screenshot.png";
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+  };
+
+  const applyPreset = (preset: string) => {
+    const presets: Record<string, Partial<VisualSettings>> = {
+      SINGULARITY: {
+        theme: "MONOCHROME",
+        particleColor: "#ffffff",
+        backgroundColor: "#000000",
+        gravityStrength: 1.5,
+        waveStrength: 0.35,
+        particleSize: 1.05,
+      },
+
+      SUPERNOVA: {
+        theme: "NEON",
+        particleColor: "#ff5bce",
+        backgroundColor: "#080014",
+        explosionRadius: 1.8,
+        waveStrength: 1.1,
+        brightness: 1.4,
+      },
+
+      OCEAN: {
+        theme: "NEON",
+        particleColor: "#39d8ff",
+        backgroundColor: "#00121d",
+        waveStrength: 1.2,
+        waveFrequency: 1.4,
+        waveSpeed: 3.4,
+      },
+
+      VOID: {
+        theme: "MONOCHROME",
+        particleColor: "#b9b9c8",
+        backgroundColor: "#030308",
+        brightness: 0.7,
+        opacity: 0.75,
+        gravityStrength: 1.8,
+      },
+
+      GLITCH: {
+        theme: "AMBER",
+        particleColor: "#ffb02e",
+        backgroundColor: "#100900",
+        particleSize: 0.8,
+        rotationSpeed: 2,
+        waveFrequency: 2,
+      },
+    };
+
+    const selected = presets[preset];
+
+    if (selected) {
+      setSettings((previous) => ({
+        ...previous,
+        ...selected,
+      }));
+    }
+  };
+
   return (
     <div
       ref={containerRef}
-      className="relative h-screen w-full overflow-hidden bg-black"
+      className="relative h-screen w-full overflow-hidden"
+      style={{ backgroundColor: settings.backgroundColor }}
     >
       <HandTracker />
 
-      {/* RENDERING MODES */}
+      {/* TOP BAR */}
 
-      <div className="absolute left-1/2 top-6 z-10 flex -translate-x-1/2 gap-2">
-        {(["ASCII", "PARTICLES"] as const).map((item) => (
+      <header className="pointer-events-none absolute left-0 right-0 top-0 z-20 flex items-start justify-between px-7 py-6">
+        <div>
+          <h1 className={`text-sm font-medium tracking-[0.45em] ${uiText}`}>
+            TACTILE
+          </h1>
+
+          <p className={`mt-1 text-[8px] tracking-[0.3em] ${uiMuted}`}>
+            INTERACTIVE PARTICLE PLAYGROUND
+          </p>
+        </div>
+
+        <div className="pointer-events-auto flex gap-2">
+          {/* MODE SELECTOR */}
+
+          <div className={`flex border ${uiBorder}`}>
+            {(["ASCII", "PARTICLES"] as const).map((item) => (
+              <button
+                key={item}
+                onClick={() => setMode(item)}
+                className={`px-4 py-2 text-[9px] tracking-widest transition ${
+                  mode === item
+                    ? "bg-black text-white"
+                    : `${uiMuted} hover:opacity-100`
+                }`}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+
+          {/* SETTINGS */}
+
           <button
-            key={item}
-            onClick={() => setMode(item)}
-            className={`border px-5 py-2 text-xs tracking-widest transition ${
-              mode === item
-                ? "border-white bg-white text-black"
-                : "border-white/30 text-white/50 hover:border-white hover:text-white"
+            onClick={() => setSettingsOpen((previous) => !previous)}
+            className={`border px-4 py-2 text-[9px] tracking-widest transition ${
+              settingsOpen
+                ? "border-black bg-black text-white"
+                : `${uiBorder} ${uiMuted} hover:opacity-100`
             }`}
           >
-            {item}
+            {settingsOpen ? "CLOSE ×" : "SETTINGS +"}
           </button>
-        ))}
+        </div>
+      </header>
+
+      <div className="pointer-events-auto absolute right-7 top-20 z-30 flex flex-wrap justify-end gap-2">
+        {(["SINGULARITY", "SUPERNOVA", "OCEAN", "VOID", "GLITCH"] as const).map(
+          (preset) => (
+            <button
+              key={preset}
+              onClick={() => applyPreset(preset)}
+              className={`border px-2 py-1 text-[8px] tracking-widest ${uiBorder} ${uiMuted} backdrop-blur-md`}
+            >
+              {preset}
+            </button>
+          ),
+        )}
       </div>
+
+      <div className="pointer-events-auto absolute bottom-20 right-7 z-30 flex flex-wrap justify-end gap-2">
+        <button
+          onClick={() => setPaused((v) => !v)}
+          className={`border px-3 py-2 text-[9px] tracking-widest ${uiBorder} ${uiText}`}
+        >
+          {paused ? "RESUME" : "PAUSE"}
+        </button>
+
+        <button
+          onClick={toggleFullscreen}
+          className={`border px-3 py-2 text-[9px] tracking-widest ${uiBorder} ${uiText}`}
+        >
+          FULLSCREEN
+        </button>
+
+        <button
+          onClick={takeScreenshot}
+          className={`border px-3 py-2 text-[9px] tracking-widest ${uiBorder} ${uiText}`}
+        >
+          CAPTURE
+        </button>
+
+        <button
+          onClick={() =>
+            window.dispatchEvent(new Event("tactile-reset-camera"))
+          }
+          className={`border px-3 py-2 text-[9px] tracking-widest ${uiBorder} ${uiText}`}
+        >
+          RESET CAMERA
+        </button>
+      </div>
+
+      {/* SETTINGS PANEL */}
+
+      {settingsOpen && (
+        <SettingsPanel
+          settings={settings}
+          onChange={updateSetting}
+          onReset={resetSettings}
+          onClose={() => setSettingsOpen(false)}
+          lightBackground={lightBackground}
+        />
+      )}
 
       {/* CUSTOM TEXT */}
 
       {shape === "TEXT" && (
-        <div className="absolute left-1/2 top-20 z-10 -translate-x-1/2">
+        <div className="absolute left-1/2 top-24 z-10 -translate-x-1/2">
           <input
             value={customText}
             onChange={(e) => setCustomText(e.target.value.slice(0, 16))}
             placeholder="ENTER TEXT"
-            className="w-72 border-b border-white/40 bg-transparent px-3 py-2 text-center text-sm tracking-widest text-white outline-none placeholder:text-white/30 focus:border-white"
+            className={`w-72 border-b px-3 py-2 text-center text-sm tracking-widest outline-none ${
+              lightBackground
+                ? "border-black/30 bg-white/50 text-black placeholder:text-black/30 focus:border-black"
+                : "border-white/30 bg-black/50 text-white placeholder:text-white/30 focus:border-white"
+            }`}
           />
         </div>
       )}
 
       {/* SHAPE SELECTION */}
 
-      <div className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 gap-2">
+      <div
+        className={`absolute bottom-9 left-1/2 z-10 flex -translate-x-1/2 items-center border p-1 backdrop-blur-md ${
+          lightBackground
+            ? "border-black/20 bg-white/70"
+            : "border-white/15 bg-black/60"
+        }`}
+      >
         {(["SPHERE", "TORUS", "CUBE", "TEXT"] as const).map((item) => (
           <button
             key={item}
             onClick={() => setShape(item)}
-            className={`border px-5 py-2 text-xs tracking-widest transition ${
+            className={`px-5 py-2.5 text-[9px] tracking-[0.2em] transition ${
               shape === item
-                ? "border-white bg-white text-black"
-                : "border-white/30 text-white/50 hover:border-white hover:text-white"
+                ? "bg-black text-white"
+                : `${uiMuted} hover:opacity-100`
             }`}
           >
             {item}
@@ -1081,14 +1446,19 @@ export default function AsciiScene() {
 
       {/* INTERACTION HINT */}
 
-      <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[10px] tracking-widest text-white/30">
-        DRAG TO ROTATE · PINCH TO CONTROL
+      <div
+        className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap text-[8px] tracking-[0.2em] ${
+          lightBackground ? "text-black/40" : "text-white/25"
+        }`}
+      >
+        DRAG TO ROTATE <span className="mx-2">/</span>
+        PINCH TO CONTROL
       </div>
     </div>
   );
 }
 
-// WAVE PHASE: REPEATS AFTER EACH INTERVAL
+// WAVE PHASE
 
 function waveElapsedDuration(elapsed: number, start: number, interval: number) {
   const elapsedSinceStart = Math.max(0, elapsed - start);
