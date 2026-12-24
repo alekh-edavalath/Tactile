@@ -32,11 +32,76 @@ const defaultSettings: VisualSettings = {
   idleAnimation: true,
 };
 
+const gestures: [string, string][] = [
+  ["PINCH", "Rotate the object"],
+  ["OPEN PALM", "Create expanding waves"],
+  ["FIST", "Pull particles into a black hole"],
+  ["RELEASE FIST", "Explode particles outward"],
+  ["TWO FINGERS", "Scatter particles and move through them"],
+  ["POINT", "Repel nearby particles"],
+  ["MOUSE DRAG", "Rotate the object manually"],
+];
+
 function isLightBackground(hex: string) {
   const color = new THREE.Color(hex);
   const luminance = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
 
   return luminance > 0.45;
+}
+
+function GestureGuide({
+  onClose,
+  lightBackground,
+}: {
+  onClose: () => void;
+  lightBackground: boolean;
+}) {
+  const text = lightBackground ? "text-black" : "text-white";
+  const muted = lightBackground ? "text-black/50" : "text-white/45";
+  const border = lightBackground ? "border-black/15" : "border-white/15";
+  const panel = lightBackground ? "bg-white/90" : "bg-black/80";
+
+  return (
+    <div
+      className={`absolute left-7 top-24 z-30 w-80 max-w-[calc(100vw-3.5rem)] border ${border} ${panel} p-5 shadow-2xl backdrop-blur-xl`}
+    >
+      <div className="mb-5 flex items-center justify-between">
+        <h2 className={`text-[10px] tracking-[0.3em] ${text}`}>
+          HOW TO INTERACT
+        </h2>
+
+        <button
+          onClick={onClose}
+          aria-label="Close gesture guide"
+          className={`text-lg leading-none ${muted} transition hover:opacity-100`}
+        >
+          ×
+        </button>
+      </div>
+
+      <div className="space-y-4">
+        {gestures.map(([gesture, action]) => (
+          <div
+            key={gesture}
+            className="flex items-center justify-between gap-4"
+          >
+            <span className={`shrink-0 text-[9px] tracking-widest ${text}`}>
+              {gesture}
+            </span>
+
+            <span className={`text-right text-[9px] ${muted}`}>{action}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className={`mt-5 border-t ${border} pt-4`}>
+        <p className={`text-[9px] leading-relaxed ${muted}`}>
+          CAMERA ACCESS IS REQUIRED FOR HAND TRACKING. ALLOW CAMERA PERMISSION
+          WHEN YOUR BROWSER PROMPTS YOU.
+        </p>
+      </div>
+    </div>
+  );
 }
 
 export default function AsciiScene() {
@@ -45,6 +110,7 @@ export default function AsciiScene() {
   const [customText, setCustomText] = useState("TACTILE");
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(true);
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
 
@@ -1330,6 +1396,19 @@ export default function AsciiScene() {
             ))}
           </div>
 
+          {/* GUIDE */}
+
+          <button
+            onClick={() => setGuideOpen((previous) => !previous)}
+            className={`border px-4 py-2 text-[9px] tracking-widest transition ${
+              guideOpen
+                ? "border-black bg-black text-white"
+                : `${uiBorder} ${uiMuted} hover:opacity-100`
+            }`}
+          >
+            {guideOpen ? "GUIDE OPEN" : "HOW TO PLAY"}
+          </button>
+
           {/* SETTINGS */}
 
           <button
@@ -1345,6 +1424,17 @@ export default function AsciiScene() {
         </div>
       </header>
 
+      {/* GESTURE GUIDE */}
+
+      {guideOpen && (
+        <GestureGuide
+          onClose={() => setGuideOpen(false)}
+          lightBackground={lightBackground}
+        />
+      )}
+
+      {/* PRESETS */}
+
       <div className="pointer-events-auto absolute right-7 top-20 z-30 flex flex-wrap justify-end gap-2">
         {(["SINGULARITY", "SUPERNOVA", "OCEAN", "VOID", "GLITCH"] as const).map(
           (preset) => (
@@ -1358,6 +1448,8 @@ export default function AsciiScene() {
           ),
         )}
       </div>
+
+      {/* SCENE CONTROLS */}
 
       <div className="pointer-events-auto absolute bottom-20 right-7 z-30 flex flex-wrap justify-end gap-2">
         <button
